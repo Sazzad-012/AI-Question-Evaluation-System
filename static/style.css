@@ -3448,3 +3448,24 @@ body:has(.evaluation-container) {
     font-size: 24px;
   }
 }
+
+/* Forgot password link on the login page */
+.forgot-password-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -22px;
+  margin-bottom: 25px;
+}
+
+.forgot-password-row a {
+  color: #2563eb;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.forgot-password-row a:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+}

@@ -13,6 +13,9 @@ import time
 import re
 from docx import Document
 import os
+import smtplib
+from email.message import EmailMessage
+from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 from google import genai
 from dotenv import load_dotenv
 
@@ -53,10 +56,55 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
 
+# Gmail SMTP Configuration
+MAIL_SERVER = os.getenv("MAIL_SERVER")
+MAIL_PORT = int(os.getenv("MAIL_PORT", 587))
+MAIL_USERNAME = os.getenv("MAIL_USERNAME")
+MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
+
+
+# Password Reset Token Generator
+serializer = URLSafeTimedSerializer(app.secret_key)
+
+
 # EMAIL VALIDATION
 def is_valid_email(email):
     pattern = r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"
     return re.fullmatch(pattern, email) is not None
+
+
+# SEND PASSWORD RESET EMAIL
+def send_reset_email(email, reset_link):
+
+    if not all([MAIL_SERVER, MAIL_USERNAME, MAIL_PASSWORD]):
+        raise Exception("Email configuration is incomplete.")
+
+    message = EmailMessage()
+
+    message["Subject"] = "Password Reset - AI Question Evaluation System"
+    message["From"] = MAIL_USERNAME
+    message["To"] = email
+
+    message.set_content(f"""
+Hello,
+
+We received a request to reset your password.
+
+Click the link below to reset your password:
+
+{reset_link}
+
+This link will expire after 1 hour.
+
+If you did not request this, please ignore this email.
+
+AI-Based Question Set Evaluation System
+""")
+
+    # Connect to Gmail using secure SSL
+    with smtplib.SMTP_SSL(MAIL_SERVER, MAIL_PORT, timeout=30) as server:
+        server.login(MAIL_USERNAME, MAIL_PASSWORD)
+        server.send_message(message)
 
 
 # LOGIN
@@ -140,6 +188,133 @@ def register():
         return redirect(url_for("login"))
 
     return render_template("register.html")
+
+
+# FORGOT PASSWORD
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+
+    message = None
+
+    if request.method == "POST":
+
+        email = request.form.get("email", "").strip().lower()
+
+        if not is_valid_email(email):
+
+            message = "Please enter a valid email address."
+
+        else:
+
+            user = users_collection.find_one({"email": email})
+
+            if user:
+
+                try:
+
+                    token = serializer.dumps(
+                        email,
+                        salt="password-reset-salt"
+                    )
+
+                    reset_link = url_for(
+                        "reset_password",
+                        token=token,
+                        _external=True
+                    )
+
+                    send_reset_email(email, reset_link)
+
+                    print("Password reset email sent successfully.")
+
+                except Exception as e:
+
+                    print("Password Reset Email Error:", e)
+
+            message = (
+                "If an account exists with that email, "
+                "a password reset link has been sent."
+            )
+
+    return render_template(
+        "forgot_password.html",
+        message=message
+    )
+
+
+# RESET PASSWORD
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+
+    try:
+
+        email = serializer.loads(
+            token,
+            salt="password-reset-salt",
+            max_age=3600
+        )
+
+    except SignatureExpired:
+
+        return render_template(
+            "reset_password.html",
+            error="This password reset link has expired."
+        )
+
+    except BadSignature:
+
+        return render_template(
+            "reset_password.html",
+            error="Invalid password reset link."
+        )
+
+    user = users_collection.find_one({"email": email})
+
+    if not user:
+        return render_template(
+            "reset_password.html",
+            error="Invalid password reset link."
+        )
+
+    if request.method == "POST":
+
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        if len(password) < 8:
+
+            return render_template(
+                "reset_password.html",
+                token=token,
+                error="Password must contain at least 8 characters."
+            )
+
+        if password != confirm_password:
+
+            return render_template(
+                "reset_password.html",
+                token=token,
+                error="Passwords do not match."
+            )
+
+        hashed_password = generate_password_hash(password)
+
+        users_collection.update_one(
+            {"_id": user["_id"]},
+            {"$set": {"password": hashed_password}}
+        )
+
+        print("Password updated successfully.")
+
+        return render_template(
+            "reset_password.html",
+            success="Your password has been updated successfully. You can now log in."
+        )
+
+    return render_template(
+        "reset_password.html",
+        token=token
+    )
 
 
 # DASHBOARD
